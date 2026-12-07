@@ -236,19 +236,53 @@
     @media (max-width: 340px) {
       .groups { grid-template-columns: 1fr; }
     }
+
+    html [hidden] { display: none; }
+    .person label, .person input { cursor: default; }
+    .person label:hover { background: transparent; }
+    .can-edit .person label, .can-edit .person input { cursor: pointer; }
+    .can-edit .person label:hover { background: #f5f5fa; }
+    .can-edit .person.is-next label:hover { background: var(--tint); }
+    .person input:disabled { opacity: 1; }
+
+    .share-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+    .share-actions button { white-space: nowrap; }
+    .login-panel { margin-top: 10px; font-size: .875rem; }
+    .login-panel summary { width: max-content; color: var(--violet); cursor: pointer; }
+    .login-panel form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: 10px;
+      margin-top: 10px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fff;
+    }
+    .login-panel label { display: grid; gap: 4px; }
+    .login-panel input {
+      max-width: 100%;
+      min-height: 38px;
+      padding: 5px 8px;
+      border: 1px solid #86899f;
+      border-radius: 8px;
+    }
+    #message { margin-top: 8px; font-size: .875rem; color: var(--muted); }
+    #message:empty { margin-top: 0; }
   </style>
 </head>
 <body>
   <main>
     <header class="hero">
       <h1>下次组会谁汇报</h1>
-      <p>每次 A 组、B 组各一位。汇报结束后，在对应名字旁打勾。</p>
+      <p>每次 A 组、B 组各一位。勾选进度由全组共享。</p>
     </header>
 
     <section class="roster" aria-labelledby="roster-title">
       <header class="section-heading">
         <h2 id="roster-title">汇报顺序</h2>
-        <p>有人请假时，勾选实际汇报的同学即可。</p>
+        <p>有人请假时，保留原顺位。</p>
       </header>
       <div class="groups" id="groups"></div>
     </section>
@@ -259,151 +293,27 @@
     </section>
 
     <footer>
-      <p id="storage-note" role="status">进度保存在当前浏览器。</p>
-      <button type="button" class="undo" id="undo" disabled>撤销上次修改</button>
+      <p id="sync-note" role="status">正在读取共享进度…</p>
+      <div class="share-actions">
+        <button type="button" class="undo" id="undo" hidden>撤销上次修改</button>
+        <button type="button" class="undo" id="import-progress" hidden>导入这台浏览器的旧进度</button>
+        <button type="button" class="undo" id="logout" hidden>退出编辑</button>
+      </div>
     </footer>
+    <details class="login-panel" id="login-panel" hidden>
+      <summary>管理员登录</summary>
+      <form id="login-form">
+        <label>邮箱 <input type="email" id="editor-email" autocomplete="username" required></label>
+        <label>密码 <input type="password" id="editor-password" autocomplete="current-password" required></label>
+        <button type="submit" class="undo" id="login">登录</button>
+      </form>
+    </details>
+    <p id="message" role="status"></p>
     <noscript><p>请启用 JavaScript 后重新打开，以使用汇报轮值表。</p></noscript>
   </main>
 
-  <script>
-    const roster = {
-      A: ["史悦彤", "胡凯欣", "韩静璇", "张哲玮"],
-      B: ["韩珂", "黄嘉豪", "陈欣奕", "韩子阳"],
-    };
-    const groupNames = Object.keys(roster);
-    const storageKey = "lab-meeting-presenters-v1";
-    const storageNote = document.querySelector("#storage-note");
-    const undo = document.querySelector("#undo");
-    const groups = document.querySelector("#groups");
-    const next = document.querySelector("#next");
-
-    function initialProgress() {
-      return Object.fromEntries(groupNames.map(group => [group, { round: 1, done: [] }]));
-    }
-
-    function validProgress(progress) {
-      return groupNames.every(group => {
-        const entry = progress?.[group];
-        return Number.isSafeInteger(entry?.round) && entry.round >= 1 &&
-          Array.isArray(entry.done) && entry.done.length < roster[group].length &&
-          new Set(entry.done).size === entry.done.length &&
-          entry.done.every(name => roster[group].includes(name));
-      });
-    }
-
-    function loadState() {
-      try {
-        const saved = JSON.parse(localStorage.getItem(storageKey));
-        if (validProgress(saved?.progress)) {
-          return {
-            progress: saved.progress,
-            previous: validProgress(saved.previous) ? saved.previous : null,
-          };
-        }
-      } catch {
-        storageNote.textContent = "暂时无法读取本地进度。";
-      }
-      return { progress: initialProgress(), previous: null };
-    }
-
-    function saveState() {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(state));
-        storageNote.textContent = "进度保存在当前浏览器。";
-      } catch {
-        storageNote.textContent = "浏览器无法保存进度，请保留此页面。";
-      }
-    }
-
-    function nextPerson(group, entry) {
-      return roster[group].find(name => !entry.done.includes(name));
-    }
-
-    function mark(group, name, checked) {
-      const entry = state.progress[group];
-      const wasChecked = entry.done.includes(name);
-      if (checked === wasChecked) return;
-
-      const done = checked ? [...entry.done, name] : entry.done.filter(person => person !== name);
-      const updated = done.length === roster[group].length
-        ? { round: entry.round + 1, done: [] }
-        : { round: entry.round, done };
-
-      state = {
-        progress: { ...state.progress, [group]: updated },
-        previous: state.progress,
-      };
-      saveState();
-      render();
-    }
-
-    function buildGroup(group) {
-      const card = document.createElement("section");
-      card.className = "group";
-      card.dataset.group = group;
-      card.setAttribute("aria-labelledby", "group-" + group);
-      card.innerHTML = `
-        <header class="group-header">
-          <h3 id="group-${group}">${group} 组</h3>
-          <p class="round"></p>
-        </header>
-        <ol role="list"></ol>`;
-
-      const list = card.querySelector("ol");
-      const people = roster[group].map((name, index) => {
-        const row = document.createElement("li");
-        row.className = "person";
-        row.innerHTML = `
-          <label>
-            <span class="position" aria-hidden="true">${index + 1}.</span>
-            <span class="person-name"></span>
-            <input type="checkbox" aria-label="${name}已汇报">
-          </label>`;
-        row.querySelector(".person-name").textContent = name;
-        const checkbox = row.querySelector("input");
-        checkbox.addEventListener("change", () => mark(group, name, checkbox.checked));
-        list.append(row);
-        return { name, row, checkbox };
-      });
-
-      const summary = document.createElement("p");
-      summary.className = "next-person";
-      summary.innerHTML = `<span class="next-group">${group} 组</span><strong class="next-name"></strong>`;
-      groups.append(card);
-      next.append(summary);
-      return { people, round: card.querySelector(".round"), nextName: summary.querySelector(".next-name") };
-    }
-
-    function render() {
-      for (const group of groupNames) {
-        const entry = state.progress[group];
-        const upcoming = nextPerson(group, entry);
-        const view = views[group];
-        view.round.textContent = "第 " + entry.round + " 轮";
-        if (view.nextName.textContent !== upcoming) view.nextName.textContent = upcoming;
-        for (const { name, row, checkbox } of view.people) {
-          checkbox.checked = entry.done.includes(name);
-          row.classList.toggle("is-next", name === upcoming);
-          row.classList.toggle("is-done", checkbox.checked);
-        }
-      }
-      undo.disabled = !state.previous;
-    }
-
-    let state = loadState();
-    const views = Object.fromEntries(groupNames.map(group => [group, buildGroup(group)]));
-    undo.addEventListener("click", () => {
-      if (!state.previous) return;
-      state = { progress: state.previous, previous: null };
-      saveState();
-      render();
-    });
-    window.addEventListener("storage", event => {
-      if (event.key !== storageKey && event.key !== null) return;
-      state = loadState();
-      render();
-    });
-    render();
-  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
+  <script defer src="./config.js"></script>
+  <script defer src="./app.js"></script>
 </body>
 </html>
